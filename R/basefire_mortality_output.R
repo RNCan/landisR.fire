@@ -84,3 +84,26 @@ basefire_mortality <- function(result, extension = "fire", by_species = FALSE) {
   rownames(log) <- NULL
   log
 }
+
+# Fused extension output. Keep the original R sum/rowsum for non-singletons,
+# to preserve the accumulation order, floating-point results and row ordering.
+.basefire_mortality_batch_274 <- function(result) {
+  raw <- result$raw_events; log <- result$event_log
+  if (is.null(raw) || !is.null(result$killed_density) || !is.null(result$killed_species) ||
+      !is.integer(log$event_id) || !is.integer(log$cohorts_killed) ||
+      anyNA(log$event_id) || any(log$event_id < 1L | log$event_id > length(raw)) ||
+      identical(getOption("landisR.fire.batch_events"), FALSE)) {
+    return(list(density=.basefire_killed_density(result),species=.basefire_killed_species(result)))
+  }
+  complex_tally <- function(a,count) {
+    density <- if(count==0L) 0 else if(is.null(a$biomass)) NA_real_ else sum(a$biomass)
+    tally <- NULL
+    if (!is.null(a) && nrow(a) && !is.null(a$species_code) && !anyNA(a$species_code)) {
+      n <- nrow(a)
+      b <- if(is.null(a$biomass)) rep(NA_real_,n) else a$biomass
+      tally <- rowsum(cbind(cohorts=rep.int(1L,n),density=b),a$species_code)
+    }
+    list(density,tally)
+  }
+  basefire_mortality_batch_274(raw,log$event_id,log$cohorts_killed,complex_tally)
+}

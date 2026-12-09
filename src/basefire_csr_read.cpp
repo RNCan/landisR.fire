@@ -46,7 +46,7 @@ Rcpp::DataFrame basefire_expand_csr(
       species_id.size() != view.ages.size())
     Rcpp::stop("Invalid Base Fire CSR cohort dimensions.");
   for (int sp : species_id) {
-    if (sp < 0 || sp >= species.size() || species[sp] == NA_STRING)
+    if (sp < 0 || sp >= species.size() || STRING_ELT(species, sp) == NA_STRING)
       Rcpp::stop("Invalid Base Fire CSR species code.");
   }
 

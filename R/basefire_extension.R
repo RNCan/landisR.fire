@@ -53,12 +53,17 @@ basefire_extension <- function(parameters, fire_region_map_code = NULL, cell_are
   }
 
   step <- function(simulation, state, year) {
+    timer <- .fire_timer("extension", year)
     report <- getOption("landisR.progress.report")
     prepared <- state$prepared
-    if (!is.null(parameter_schedule)) {
+    schedule <- if(is.null(state$parameter_schedule_override)) parameter_schedule else state$parameter_schedule_override
+    if (!is.null(schedule)) {
       if (!is.null(report)) report(0, "Updating fire parameters")
-      prepared <- basefire_update_parameters(prepared, parameter_schedule, current_time = year)
+      prepared <- basefire_update_parameters(prepared, schedule, current_time = year)
     }
+    timer("parametres")
+    journal <- isTRUE(simulation$pnet_callback_journal)
+    if (journal && !shared) stop("PnET native Fire journal requires the shared LANDIS RNG.")
     if (shared) {
       result <- .basefire_step_landisR(simulation, prepared,
         stochastic_serotiny = stochastic_serotiny, year = year, use_landis_rng = TRUE)
@@ -70,21 +75,44 @@ basefire_extension <- function(parameters, fire_region_map_code = NULL, cell_are
       result <- draw$result
       state$rng_state <- draw$rng_state
     }
+    timer("pas_fire")
     if (!is.null(report)) report(0.97, "Collecting fire results")
     state$prepared <- result$prepared_profile
     severity <- result$fire_result$severity
     burned <- severity[severity$disturbed & severity$severity > 0,
                        c("cell_id", "severity"), drop = FALSE]
     rownames(burned) <- NULL
-    list(simulation = result$simulation,
+    mortality <- .basefire_mortality_batch_274(result$fire_result)
+    out <- list(simulation = result$simulation,
          state = state,
          events = list(burned = burned, log = result$fire_result$event_log,
                        summary = result$fire_result$summary,
-                       killed_density = .basefire_killed_density(result$fire_result),
-                       killed_species = .basefire_killed_species(result$fire_result)))
+                       killed_density = mortality$density,
+                       killed_species = mortality$species))
+    timer("sorties_mortalite")
+    if (journal) out$cohort_requests <- .basefire_pnet_requests(result$fire_result)
+    timer("demandes_pnet")
+    out
   }
 
   .basefire_require_landisR()
-  structure(landisR::landis_extension(step, initialize, type = "disturbance"),
-            progress_label = "Base Fire")
+  landisR::landis_disturbance_producer(
+    structure(landisR::landis_extension(step, initialize, type = "disturbance"),
+              progress_label = "Base Fire"), "fire", update_state=.basefire_boundary_schedule)
+}
+
+# Replace the remaining schedule, not the already applied regional values or history.
+.basefire_boundary_schedule <- function(state,simulation,schedule) {
+  year <- simulation$year
+  if(year<=0L) stop("Update Fire after the first completed step; use parameter_schedule at initialization.")
+  schedule <- basefire_parameter_schedule(schedule)
+  if(any(schedule$year<=year | schedule$year>simulation$project$canonical$duration)) stop("Fire schedule must contain future simulation years only.")
+  prepared <- state$prepared
+  prepared$context$parameter_schedule_272 <- NULL
+  prepared$context$parameter_last_time_272 <- as.integer(year)
+  preview <- prepared
+  for(y in sort(unique(schedule$year))) preview <- basefire_update_parameters(preview,schedule,y)
+  state$prepared <- prepared
+  state$parameter_schedule_override <- schedule
+  state
 }

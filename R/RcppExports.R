@@ -57,3 +57,15 @@ basefire_site_neighbors <- function(rows, cols, active_to_full, drow, dcol, dire
     .Call(`_landisR_fire_basefire_site_neighbors`, rows, cols, active_to_full, drow, dcol, directions)
 }
 
+
+basefire_event_batch_274 <- function(raw, cohorts, n_cohorts, region_index, cell_area, region_names, current_time, event_template, affected_empty, affected_one, affected_fun, event_fun, prepared) {
+    .Call(`_landisR_fire_basefire_event_batch_274`, raw, cohorts, n_cohorts, region_index, cell_area, region_names, current_time, event_template, affected_empty, affected_one, affected_fun, event_fun, prepared)
+}
+
+basefire_requests_batch_274 <- function(raw) {
+    .Call(`_landisR_fire_basefire_requests_batch_274`, raw)
+}
+
+basefire_mortality_batch_274 <- function(raw, ids, count, complex_tally) {
+    .Call(`_landisR_fire_basefire_mortality_batch_274`, raw, ids, count, complex_tally)
+}

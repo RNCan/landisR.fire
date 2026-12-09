@@ -65,7 +65,34 @@
   timer("noyau")
   if (!is.null(result$timing))
     .fire_add_timing("cpp", current_time, names(result$timing), result$timing)
+  if (!is.null(result$event_timing_275)) {
+    .fire_add_timing("cpp_event_detail", current_time, names(result$event_timing_275), result$event_timing_275)
+    result$event_timing_275 <- NULL
+  }
   result
+}
+
+# ARCH07D: only use direct vector indexing for plain, unclassed columns.
+# The generic data.frame path is retained for unusual user-supplied tables.
+.basefire_plain_cohort_table_270D <- function(x) {
+  identical(class(x), "data.frame") &&
+    setequal(names(attributes(x)), c("names", "class", "row.names")) &&
+    !anyDuplicated(names(x)) &&
+    all(vapply(x, function(v) is.atomic(v) && is.null(attributes(v)), logical(1)))
+}
+.basefire_affected_270D <- function(table, idx, plain) {
+  if (plain) {
+    # Avoid materializing the full input row-name vector for every small fire.
+    n <- length(idx)
+    out <- structure(lapply(table, function(x) x[idx]),
+      class = "data.frame", row.names = if (n) c(NA_integer_, -as.integer(n)) else integer())
+  } else {
+    out <- table[idx, , drop = FALSE]
+    rownames(out) <- NULL
+  }
+  out$cohort_row_before_fire <- as.integer(idx)
+  out$effect <- rep.int("killed", length(idx))
+  out
 }
 
 .basefire_run_timestep_native_270C <- function(
@@ -239,57 +266,88 @@
   runtime$disturbed <- fused270C$disturbed
   raw_events <- fused270C$raw_events
   summary_event_count <- length(raw_events)
+  # Event objects retain their historical order. Accumulate log columns, not
+  # thousands of one-row data.frames, and resolve ignition IDs in one match.
+  events <- vector("list", summary_event_count)
+  n_events <- 0L
+  log_ids <- ignition_ids <- checked <- killed <- burned_sites <- integer(summary_event_count)
+  log_severity <- numeric(summary_event_count)
+  n_logged <- 0L
+  cohort_table <- cohort_env$table
+  plain <- .basefire_plain_cohort_table_270D(cohort_table)
+  n_cohorts <- nrow(cohort_table)
   if (!is.null(report)) report(0.72, "Building fire event logs")
-  for (event_id in seq_along(raw_events)) {
-    spread_result <- raw_events[[event_id]]
-    if (any(c('event_member','event_occupied','last_fire_year') %in%
-            names(spread_result))) {
-      stop('270C: instantane complet detecte dans raw_events')
-    }
-    kill_idx <- spread_result$killed_cohort_rows
-    if (length(kill_idx) != spread_result$cohorts_killed ||
-        anyDuplicated(kill_idx) || anyNA(kill_idx) ||
-        any(kill_idx < 1L | kill_idx > nrow(cohort_env$table))) {
-      stop('270C: indices des cohortes mortes incoherents')
-    }
-    affected <- cohort_env$table[kill_idx,,drop=FALSE]
-    rownames(affected) <- NULL
-    affected$cohort_row_before_fire <- as.integer(kill_idx)
-    affected$effect <- rep.int('killed',length(kill_idx))
-    spread_result$affected_cohorts <- affected
-    raw_events[[event_id]] <- spread_result
-    standard_event <- .basefire_spread_to_fire_event(
-      spread_result=spread_result,prepared_profile=prepared_profile,
-      current_time=current_time,event_id=event_id
-    )
-    if (!is.null(standard_event)) events[[length(events)+1L]] <- standard_event
-    log_row <- .basefire_event_log_row(
-      spread_result=spread_result, prepared_profile=prepared_profile,
-      current_time=current_time, event_id=event_id
-    )
-    if (!is.null(log_row)) {
-      log_rows[[length(log_rows)+1L]] <- log_row
-      summary_total_sites <- summary_total_sites + spread_result$total_sites_in_event
-      summary_region_sites <- summary_region_sites + spread_result$sites_in_event
-    }
-  }
-
-  if (length(log_rows)) {
-    event_log <- do.call(rbind, log_rows)
-    rownames(event_log) <- NULL
+  batch_ok <- plain && !any(c("cohort_row_before_fire", "effect") %in% names(cohort_table)) &&
+    all(vapply(cohort_table, function(v) typeof(v) %in% c("integer","double","logical","character","complex","raw"), logical(1))) &&
+    !identical(getOption("landisR.fire.batch_events"), FALSE)
+  if (batch_ok && length(raw_events)) {
+    template <- fire_event(current_time, 1L, 1L, data.frame(cell_id=1L,severity=1),
+      metadata=list(profile="basefire-strict",event_id=1L,sites_checked=0L,cohorts_killed=0L,
+        average_event_severity=0,size_targets=integer(),sites_in_event=integer(),
+        wind_direction_raw=0,wind_direction=0,wind_speed=0))
+    empty <- .basefire_affected_270D(cohort_table,integer(),TRUE)
+    one <- if(n_cohorts) .basefire_affected_270D(cohort_table,1L,TRUE) else empty
+    z <- basefire_event_batch_274(raw_events,cohort_table,n_cohorts,
+      as.integer(prepared_profile$model$prepared$spread$region_index),
+      as.numeric(prepared_profile$model$prepared$size$cell_area),
+      as.character(prepared_profile$parameter_cache$region_name),current_time,template,empty,one,
+      .basefire_affected_270D,.basefire_spread_to_fire_event,prepared_profile)
+    raw_events <- z$raw_events; events <- z$events
+    log_ids <- z$log_ids; ignition_ids <- z$ignition_ids; checked <- z$checked
+    killed <- z$killed; burned_sites <- z$burned_sites; log_severity <- z$log_severity
+    n_logged <- z$n_logged; summary_total_sites <- z$summary_total_sites
+    summary_region_sites <- z$summary_region_sites
   } else {
-    event_log <- data.frame(
-      event_id = integer(),
-      time = integer(),
-      row = integer(),
-      column = integer(),
-      sites_checked = integer(),
-      cohorts_killed = integer(),
-      severity = numeric(),
-      burned_sites = integer(),
-      stringsAsFactors = FALSE
-    )
+    for (event_id in seq_along(raw_events)) {
+      spread_result <- raw_events[[event_id]]
+      if (any(c('event_member','event_occupied','last_fire_year') %in%
+              names(spread_result))) {
+        stop('270C: instantane complet detecte dans raw_events')
+      }
+      kill_idx <- spread_result$killed_cohort_rows
+      if (length(kill_idx) != spread_result$cohorts_killed ||
+          anyDuplicated(kill_idx) || anyNA(kill_idx) ||
+          any(kill_idx < 1L | kill_idx > n_cohorts)) {
+        stop('270C: indices des cohortes mortes incoherents')
+      }
+      affected <- .basefire_affected_270D(cohort_table, kill_idx, plain)
+      spread_result$affected_cohorts <- affected
+      raw_events[[event_id]] <- spread_result
+      standard_event <- .basefire_spread_to_fire_event(
+        spread_result=spread_result,prepared_profile=prepared_profile,
+        current_time=current_time,event_id=event_id
+      )
+      if (!is.null(standard_event)) {
+        n_events <- n_events + 1L
+        events[[n_events]] <- standard_event
+      }
+      # Exactly the legacy log predicate, independent of whether the event
+      # burned cells but killed no cohorts. Do not change summary accumulation.
+      if (spread_result$severity > 0) {
+        n_logged <- n_logged + 1L
+        log_ids[n_logged] <- as.integer(event_id)
+        ignition_ids[n_logged] <- as.integer(spread_result$initiation_cell_id)
+        checked[n_logged] <- as.integer(spread_result$num_site_checked)
+        killed[n_logged] <- as.integer(spread_result$cohorts_killed)
+        log_severity[n_logged] <- as.numeric(spread_result$severity)
+        burned_sites[n_logged] <- as.integer(spread_result$total_sites_in_event)
+        summary_total_sites <- summary_total_sites + spread_result$total_sites_in_event
+        summary_region_sites <- summary_region_sites + spread_result$sites_in_event
+      }
+    }
+    events <- events[seq_len(n_events)]
   }
+  timer("journaux_evenements")
+  i <- seq_len(n_logged)
+  landscape <- prepared_profile$landscape
+  row_index <- match(ignition_ids[i], landscape$cell_id)
+  event_log <- data.frame(
+    event_id = log_ids[i], time = rep.int(as.integer(current_time), n_logged),
+    row = as.integer(landscape$row[row_index]),
+    column = as.integer(landscape$col[row_index]),
+    sites_checked = checked[i], cohorts_killed = killed[i],
+    severity = log_severity[i], burned_sites = burned_sites[i],
+    stringsAsFactors = FALSE)
 
   names(summary_region_sites) <-
     prepared_profile$parameter_cache$region_name
@@ -305,7 +363,7 @@
     region_sites = summary_region_sites
   )
 
-  timer("journaux")
+  timer("journaux_table")
   if (!is.null(report)) report(0.80, "Updating fire history")
   state <- fire_state(
     cell_id = topology$cell_id,

@@ -87,6 +87,10 @@ struct FireWorkspace265 {
   std::vector<int> queue;
   std::vector<int> checked_order;
   FireCohortIndex cohort_index;
+  std::vector<int> member_idx, killed_rows;
+  Function* sample_int = nullptr;
+  bool fast_frames = true, timing = false;
+  double mortality_seconds = 0., traversal_seconds = 0., materialize_seconds = 0.;
   FireV7Random* v7 = nullptr;
 
   explicit FireWorkspace265(int n_cells) : n(n_cells), generation(0),
@@ -107,6 +111,8 @@ struct FireWorkspace265 {
     ++events;
     queue.clear();
     checked_order.clear();
+    member_idx.clear();
+    killed_rows.clear();
   }
   void record() {
     max_queue = std::max(max_queue,queue.size());
@@ -213,6 +219,8 @@ List basefire_event_kernel_247(
     bool sparse_result_264 = false,
     SEXP workspace_ptr_265 = R_NilValue) {
 
+  using Clock = std::chrono::steady_clock;
+  using Seconds = std::chrono::duration<double>;
   const int n = cell_id.size();
   if (n < 1 || initiation_cell_index < 1 || initiation_cell_index > n ||
       region_index.size() != n || fire_spread_age.size() != n ||
@@ -250,6 +258,9 @@ List basefire_event_kernel_247(
   // itself draws (size_one/rexp and sample.int), flush .Random.seed, call R,
   // then reload its NEW state. Never hold an Rcpp RNGScope across a callback.
   FireV7Random* v7 = workspace265 ? workspace265->v7 : nullptr;
+  const bool profile = workspace265 && workspace265->timing;
+  const auto traversal_start = profile ? Clock::now() : Clock::time_point{};
+  double mortality_seconds = 0.;
   RngLease249 synced_rng(!v7);
   auto draw_uniform = [&]() -> double {
     ++g_event_uniform_draws_249;
@@ -317,11 +328,16 @@ List basefire_event_kernel_247(
   int total_sites_in_event = 0;
   int total_sites_damaged = 0;
   int cohorts_killed = 0;
-  std::vector<int> killed_cohort_rows_264;
+  std::vector<int> killed_local;
+  std::vector<int>& killed_cohort_rows_264 = workspace265 ? workspace265->killed_rows : killed_local;
   double total_site_severities = 0.;
 
   // Original R uses sample.int(length(selected)) when >1, not a C++ shuffle.
-  Function sample_int = Environment::base_env()["sample.int"];
+  std::unique_ptr<Function> sample_local;
+  if (!v7 && (!workspace265 || !workspace265->sample_int)) {
+    Function f = Environment::base_env()["sample.int"];
+    sample_local.reset(new Function(f));
+  }
   while (qhead < queue.size() &&
          sites_in_event[eco] < size_targets[eco] &&
          total_sites_in_event < max_fire_region_size) {
@@ -371,6 +387,7 @@ List basefire_event_kernel_247(
 
     // Deferred mortality mask from 243. The table is compacted by R only once
     // after the timestep, not for each burned site.
+    const auto mortality_start = profile ? Clock::now() : Clock::time_point{};
     int killed_here = 0;
     auto apply_mortality = [&](int row) {
       if (row < 0 || row >= alive.size()) stop("247: Invalid cohort row index");
@@ -414,6 +431,7 @@ List basefire_event_kernel_247(
     }
     cohorts_killed += killed_here;
     if (killed_here > 0) ++total_sites_damaged;
+    if (profile) mortality_seconds += Seconds(Clock::now() - mortality_start).count();
 
     // Base Fire 4.0 consumes a draw even for out-of-bounds neighbors.
     // Its spatial API returns inactive sites for those positions, and any
@@ -447,7 +465,8 @@ List basefire_event_kernel_247(
       }
     } else if (n_chosen > 1) {
       synced_rng.publish();
-      permutation = sample_int(n_chosen);
+      Function& shuffle = workspace265 && workspace265->sample_int ? *workspace265->sample_int : *sample_local;
+      permutation = shuffle(n_chosen);
       ++g_event_shuffle_callbacks_249;
       synced_rng.reload();
     }
@@ -478,7 +497,13 @@ List basefire_event_kernel_247(
   // Guarantee the R environment retains the cohort mask for later fires.
   cohort_env.assign("alive", alive);
   if (workspace265) workspace265->record();
-  std::vector<int> member_idx;
+  const auto materialize_start = profile ? Clock::now() : Clock::time_point{};
+  if (profile) {
+    workspace265->mortality_seconds += mortality_seconds;
+    workspace265->traversal_seconds += Seconds(materialize_start - traversal_start).count() - mortality_seconds;
+  }
+  std::vector<int> member_local;
+  std::vector<int>& member_idx = workspace265 ? workspace265->member_idx : member_local;
   member_idx.reserve(checked_order.size());
   // 262: checked_order enumerates every event member exactly once.
   // Reproduce which(event_member) order without an O(n) full-landscape scan.
@@ -501,13 +526,23 @@ List basefire_event_kernel_247(
     member_burned[i] = is_burned;
     member_disturbed[i] = workspace265 ? is_burned : disturbed[k];
   }
-  DataFrame cells = DataFrame::create(
-    _["cell_index"] = member_cell_index,
-    _["cell_id"] = member_cell_id,
-    _["region_index"] = member_region_index,
-    _["severity"] = member_severity,
-    _["burned"] = member_burned,
-    _["disturbed"] = member_disturbed);
+  // All six columns are already typed, equally long, and unnamed. No R
+  // as.data.frame dispatch is needed on the fused path. Keep the historical
+  // constructor for standalone calls and an exact diagnostic comparison.
+  List cells;
+  if (workspace265 && workspace265->fast_frames) {
+    cells = List::create(_["cell_index"] = member_cell_index,
+      _["cell_id"] = member_cell_id, _["region_index"] = member_region_index,
+      _["severity"] = member_severity, _["burned"] = member_burned,
+      _["disturbed"] = member_disturbed);
+    cells.attr("class") = "data.frame";
+    cells.attr("row.names") = nmember ? IntegerVector::create(NA_INTEGER, -nmember) : IntegerVector(0);
+  } else {
+    cells = DataFrame::create(_["cell_index"] = member_cell_index,
+      _["cell_id"] = member_cell_id, _["region_index"] = member_region_index,
+      _["severity"] = member_severity, _["burned"] = member_burned,
+      _["disturbed"] = member_disturbed);
+  }
   const double event_severity = total_sites_damaged == 0 ? 0. :
     total_site_severities / total_sites_in_event;
   IntegerVector checked(checked_order.begin(), checked_order.end());
@@ -538,6 +573,7 @@ List basefire_event_kernel_247(
     result["last_fire_year"] = last_fire_year;
   }
   result.attr("class") = CharacterVector::create("landisR_fire_basefire_spread_event");
+  if (profile) workspace265->materialize_seconds += Seconds(Clock::now() - materialize_start).count();
   return result;
 }
 
@@ -579,8 +615,9 @@ List basefire_timestep_kernel_260(
     Function size_one, SEXP v7_config = R_NilValue) {
   using Clock = std::chrono::steady_clock;
   using Seconds = std::chrono::duration<double>;
-  const bool timing = !Rf_isNull(v7_config) &&
-    List(v7_config).containsElementNamed("timing") && as<bool>(List(v7_config)["timing"]);
+  const SEXP timing_opt = Rf_GetOption1(Rf_install("landisR.fire.timing"));
+  const bool timing = (TYPEOF(timing_opt)==ENVSXP) || (!Rf_isNull(v7_config) &&
+    List(v7_config).containsElementNamed("timing") && as<bool>(List(v7_config)["timing"]));
   const auto start = timing ? Clock::now() : Clock::time_point{};
   const int n = cell_id.size();
   if (n < 1 || ignition_probability.size() != n ||
@@ -599,6 +636,15 @@ List basefire_timestep_kernel_260(
   progress.phase(0, "Preparing fire workspace");
   // 265: O(N) scratch initialized only ONCE per timestep, not per fire.
   Rcpp::XPtr<FireWorkspace265> ws265(new FireWorkspace265(n), true);
+  ws265->timing = timing;
+  const SEXP frame_opt = Rf_GetOption1(Rf_install("landisR.fire.native_frames"));
+  ws265->fast_frames = !(TYPEOF(frame_opt)==LGLSXP && Rf_length(frame_opt)==1 && LOGICAL_ELT(frame_opt,0)==FALSE);
+  std::unique_ptr<Function> sample_int;
+  if (Rf_isNull(v7_config)) {
+    Function f = Environment::base_env()["sample.int"];
+    sample_int.reset(new Function(f));
+    ws265->sample_int = sample_int.get();
+  }
   List legacy_rows;
   const auto index_start = timing ? Clock::now() : Clock::time_point{};
   if (TYPEOF(rows_by_site) == INTSXP) {
@@ -642,7 +688,7 @@ List basefire_timestep_kernel_260(
   RngLease249 lease(!v7);
   auto draw_uniform = [&]() { return v7 ? v7->stream.next_double() : lease.uniform(); };
   const auto scan_start = timing ? Clock::now() : Clock::time_point{};
-  double event_seconds = 0;
+  double event_seconds = 0, owner_seconds = 0;
   for (int i = 0; i < n; ++i) {
     if (progress.due(i)) {
       if (!v7) lease.publish();
@@ -690,6 +736,7 @@ List basefire_timestep_kernel_260(
       damage_max_age, damage_severity_tolerance_diff, size_one,
       true, ws265); // 265: same sparse results, reusable scratch workspace.
     if (!v7) lease.reload();
+    const auto owner_start = timing ? Clock::now() : Clock::time_point{};
     ++events_run;
     if (events_run > raw_events.size()) {
       const int cap = raw_events.size();
@@ -719,7 +766,11 @@ List basefire_timestep_kernel_260(
       disturbed[ai] = true;
       last_severity[ai] = sev[j];
     }
-    if (timing) event_seconds += Seconds(Clock::now() - event_start).count();
+    if (timing) {
+      const auto event_end = Clock::now();
+      owner_seconds += Seconds(event_end - owner_start).count();
+      event_seconds += Seconds(event_end - event_start).count();
+    }
   }
   const auto scan_end = timing ? Clock::now() : Clock::time_point{};
   // The raw event objects are returned in identical order and format so
@@ -754,6 +805,12 @@ List basefire_timestep_kernel_260(
         _["balayage_et_ignitions"] = Seconds(scan_end - scan_start).count() - event_seconds,
         _["propagation_et_mortalite"] = event_seconds,
         _["retour"] = Seconds(Clock::now() - scan_end).count());
+    result["event_timing_275"] = NumericVector::create(
+        _["tirages_propagation_et_preparation"] = ws265->traversal_seconds,
+        _["mortalite"] = ws265->mortality_seconds,
+        _["materialisation_evenements_bruts"] = ws265->materialize_seconds,
+        _["stockage_et_cartes"] = owner_seconds,
+        _["reste_evenements"] = event_seconds - ws265->traversal_seconds - ws265->mortality_seconds - ws265->materialize_seconds - owner_seconds);
   }
   return result;
 }

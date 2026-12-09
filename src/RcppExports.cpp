@@ -263,7 +263,59 @@ BEGIN_RCPP
 END_RCPP
 }
 
+// basefire_event_batch_274
+Rcpp::List basefire_event_batch_274(Rcpp::List raw, Rcpp::List cohorts, int n_cohorts, Rcpp::IntegerVector region_index, double cell_area, Rcpp::CharacterVector region_names, SEXP current_time, Rcpp::List event_template, Rcpp::List affected_empty, Rcpp::List affected_one, Rcpp::Function affected_fun, Rcpp::Function event_fun, Rcpp::List prepared);
+RcppExport SEXP _landisR_fire_basefire_event_batch_274(SEXP rawSEXP, SEXP cohortsSEXP, SEXP n_cohortsSEXP, SEXP region_indexSEXP, SEXP cell_areaSEXP, SEXP region_namesSEXP, SEXP current_timeSEXP, SEXP event_templateSEXP, SEXP affected_emptySEXP, SEXP affected_oneSEXP, SEXP affected_funSEXP, SEXP event_funSEXP, SEXP preparedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type raw(rawSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type cohorts(cohortsSEXP);
+    Rcpp::traits::input_parameter< int >::type n_cohorts(n_cohortsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type region_index(region_indexSEXP);
+    Rcpp::traits::input_parameter< double >::type cell_area(cell_areaSEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type region_names(region_namesSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type current_time(current_timeSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type event_template(event_templateSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type affected_empty(affected_emptySEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type affected_one(affected_oneSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Function >::type affected_fun(affected_funSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Function >::type event_fun(event_funSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type prepared(preparedSEXP);
+    rcpp_result_gen = Rcpp::wrap(basefire_event_batch_274(raw, cohorts, n_cohorts, region_index, cell_area, region_names, current_time, event_template, affected_empty, affected_one, affected_fun, event_fun, prepared));
+    return rcpp_result_gen;
+END_RCPP
+}
+
+// basefire_requests_batch_274
+SEXP basefire_requests_batch_274(Rcpp::List raw);
+RcppExport SEXP _landisR_fire_basefire_requests_batch_274(SEXP rawSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type raw(rawSEXP);
+    rcpp_result_gen = Rcpp::wrap(basefire_requests_batch_274(raw));
+    return rcpp_result_gen;
+END_RCPP
+}
+
+// basefire_mortality_batch_274
+Rcpp::List basefire_mortality_batch_274(Rcpp::List raw, Rcpp::IntegerVector ids, Rcpp::IntegerVector count, Rcpp::Function complex_tally);
+RcppExport SEXP _landisR_fire_basefire_mortality_batch_274(SEXP rawSEXP, SEXP idsSEXP, SEXP countSEXP, SEXP complex_tallySEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type raw(rawSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type ids(idsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type count(countSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Function >::type complex_tally(complex_tallySEXP);
+    rcpp_result_gen = Rcpp::wrap(basefire_mortality_batch_274(raw, ids, count, complex_tally));
+    return rcpp_result_gen;
+END_RCPP
+}
+
 static const R_CallMethodDef CallEntries[] = {
+    {"_landisR_fire_basefire_event_batch_274", (DL_FUNC) &_landisR_fire_basefire_event_batch_274, 13},
+    {"_landisR_fire_basefire_requests_batch_274", (DL_FUNC) &_landisR_fire_basefire_requests_batch_274, 1},
+    {"_landisR_fire_basefire_mortality_batch_274", (DL_FUNC) &_landisR_fire_basefire_mortality_batch_274, 4},
+
     {"_landisR_fire_basefire_expand_cohorts_251", (DL_FUNC) &_landisR_fire_basefire_expand_cohorts_251, 6},
     {"_landisR_fire_basefire_prefire_csr_252", (DL_FUNC) &_landisR_fire_basefire_prefire_csr_252, 7},
     {"_landisR_fire_basefire_apply_csr_253", (DL_FUNC) &_landisR_fire_basefire_apply_csr_253, 9},
