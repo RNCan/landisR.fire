@@ -1,5 +1,7 @@
 # landisR.fire
 
+[![R-CMD-check](https://github.com/RNCan/landisR.fire/actions/workflows/R-CMD-check.yaml/badge.svg?branch=main)](https://github.com/RNCan/landisR.fire/actions/workflows/R-CMD-check.yaml)
+
 Development package for modular fire models that interact with landisR.
 
 The first scientific target is strict reproduction of LANDIS-II Base Fire. Base Fire will be implemented as one configuration of replaceable modules for ignition, target size, spread, conditional burn probability, severity and mortality.
